@@ -1,0 +1,1017 @@
+{% extends "base.html" %}
+
+{% block title %}Boshqaruv Paneli - Taxi Bot{% endblock %}
+
+{% block head %}
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% endblock %}
+
+{% block content %}
+<!-- Auth guard: token tekshiriladi, aks holda /login ga qaytariladi -->
+<script>
+    (async function authGuard() {
+        const token = localStorage.getItem("admin_token");
+        if (!token) {
+            window.location.replace("/login");
+            return;
+        }
+        try {
+            const res = await fetch("/api/auth/verify", {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (!res.ok) {
+                localStorage.removeItem("admin_token");
+                window.location.replace("/login");
+            }
+        } catch {
+            localStorage.removeItem("admin_token");
+            window.location.replace("/login");
+        }
+    })();
+</script>
+
+<div class="min-h-full flex overflow-hidden bg-slate-950">
+    <!-- Sidebar -->
+    <div class="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-900 bg-slate-900/20 backdrop-blur-xl">
+        <div class="flex flex-col flex-1 min-h-0">
+            <!-- Sidebar Header -->
+            <div class="flex items-center h-16 flex-shrink-0 px-6 border-b border-slate-900 gap-3">
+                <div class="h-9 w-9 bg-gradient-to-tr from-brand-600 to-violet-400 rounded-xl flex items-center justify-center">
+                    <i class="fa-solid fa-taxi text-white"></i>
+                </div>
+                <span class="text-lg font-bold tracking-tight text-white">Khorezm Taxi</span>
+            </div>
+            <!-- Sidebar Navigation -->
+            <div class="flex-1 flex flex-col overflow-y-auto px-4 py-6 space-y-1">
+                <button onclick="switchTab('overview')" id="tab-btn-overview" class="tab-btn flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 bg-brand-600/10 text-brand-500 border border-brand-500/20 w-full text-left">
+                    <i class="fa-solid fa-chart-pie text-lg"></i>
+                    Statistika & Monitoring
+                </button>
+                <button onclick="switchTab('trips')" id="tab-btn-trips" class="tab-btn flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 text-slate-400 hover:bg-slate-900/50 hover:text-slate-200 w-full text-left">
+                    <i class="fa-solid fa-route text-lg"></i>
+                    Haydovchilar E'lonlari (Trips)
+                </button>
+                <button onclick="switchTab('orders')" id="tab-btn-orders" class="tab-btn flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 text-slate-400 hover:bg-slate-900/50 hover:text-slate-200 w-full text-left">
+                    <i class="fa-solid fa-receipt text-lg"></i>
+                    Yo'lovchi Buyurtmalari (Orders)
+                </button>
+                <button onclick="switchTab('users')" id="tab-btn-users" class="tab-btn flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 text-slate-400 hover:bg-slate-900/50 hover:text-slate-200 w-full text-left">
+                    <i class="fa-solid fa-users text-lg"></i>
+                    Foydalanuvchilar
+                </button>
+                <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 text-slate-400 hover:bg-slate-900/50 hover:text-slate-200 w-full text-left">
+                    <i class="fa-solid fa-sliders text-lg"></i>
+                    Sozlamalar
+                </button>
+            </div>
+            <!-- User Profile footer -->
+            <div class="flex-shrink-0 flex border-t border-slate-900 p-4 bg-slate-950/40">
+                <div class="flex items-center gap-3 w-full">
+                    <div class="h-9 w-9 rounded-full bg-slate-800 flex items-center justify-center text-slate-300">
+                        <i class="fa-solid fa-user-shield"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <p class="text-sm font-medium text-slate-200 truncate">Administrator</p>
+                        <p class="text-xs text-slate-500 truncate">Online</p>
+                    </div>
+                    <button onclick="logout()" class="p-2 text-slate-500 hover:text-red-400 transition-colors" title="Chiqish">
+                        <i class="fa-solid fa-right-from-bracket"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Content Area -->
+    <div class="md:pl-64 flex flex-col flex-1 w-full min-h-screen">
+        <!-- Top Navbar -->
+        <header class="h-16 flex items-center justify-between px-6 border-b border-slate-900 bg-slate-950/80 backdrop-blur-md sticky top-0 z-20">
+            <div class="flex items-center gap-4">
+                <h1 id="page-title" class="text-xl font-bold text-white tracking-tight">Statistika & Monitoring</h1>
+                <span id="ws-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-900/50">
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    Realtime Ulandi
+                </span>
+            </div>
+            <div class="flex items-center gap-4">
+                <button onclick="loadAllData()" class="p-2.5 text-slate-400 hover:text-slate-200 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl transition duration-150" title="Ma'lumotlarni yangilash">
+                    <i class="fa-solid fa-rotate"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Body -->
+        <main class="flex-1 overflow-y-auto p-6 space-y-6">
+            <!-- Toast notification box for live updates -->
+            <div id="live-notification" class="hidden transform translate-y-2 opacity-0 transition-all duration-300 fixed bottom-5 right-5 z-50 bg-slate-900 border border-brand-500/30 shadow-2xl shadow-brand-500/10 p-4 rounded-2xl flex items-start gap-3 max-w-sm backdrop-blur-xl">
+                <div class="h-9 w-9 bg-brand-500/10 rounded-xl flex items-center justify-center flex-shrink-0 text-brand-500">
+                    <i class="fa-solid fa-bell animate-bounce"></i>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <p class="text-sm font-semibold text-white">Yangi faollik!</p>
+                    <p id="notification-text" class="text-xs text-slate-400 mt-0.5"></p>
+                </div>
+                <button onclick="closeNotification()" class="text-slate-500 hover:text-slate-300">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Custom confirmation modal -->
+            <div id="confirm-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+                <!-- Backdrop -->
+                <div onclick="closeConfirmModal()" class="absolute inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity duration-300"></div>
+                <!-- Modal Body -->
+                <div class="relative bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-sm w-full shadow-2xl shadow-red-950/20 transform translate-y-4 opacity-0 transition-all duration-300 z-10">
+                    <div class="flex items-start gap-4">
+                        <div class="h-12 w-12 bg-red-500/10 rounded-2xl flex items-center justify-center text-red-500 flex-shrink-0">
+                            <i class="fa-solid fa-triangle-exclamation text-xl"></i>
+                        </div>
+                        <div>
+                            <h3 id="confirm-modal-title" class="text-base font-bold text-white">Bekor qilish</h3>
+                            <p id="confirm-modal-text" class="text-xs text-slate-400 mt-1">Haqiqatan ham ushbu amalni bekor qilmoqchimisiz?</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-end gap-3 mt-6">
+                        <button onclick="closeConfirmModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/50 font-semibold text-xs rounded-xl transition duration-150">
+                            Orqaga
+                        </button>
+                        <button onclick="executeConfirmAction()" class="px-4 py-2 bg-gradient-to-r from-red-600 to-rose-500 hover:from-red-500 hover:to-rose-450 text-white font-semibold text-xs rounded-xl transition duration-150 shadow-lg shadow-red-500/20">
+                            Tasdiqlash
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Custom price edit modal -->
+            <div id="price-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+                <!-- Backdrop -->
+                <div onclick="closePriceModal()" class="absolute inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity duration-300"></div>
+                <!-- Modal Body -->
+                <div class="relative bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-sm w-full shadow-2xl shadow-brand-950/20 transform translate-y-4 opacity-0 transition-all duration-300 z-10">
+                    <div class="flex items-start gap-4">
+                        <div class="h-12 w-12 bg-brand-500/10 rounded-2xl flex items-center justify-center text-brand-500 flex-shrink-0">
+                            <i class="fa-solid fa-coins text-xl animate-pulse"></i>
+                        </div>
+                        <div class="flex-1">
+                            <h3 class="text-base font-bold text-white">Safar Narxini Tahrirlash</h3>
+                            <p class="text-xs text-slate-400 mt-1">Safar uchun yangi narxni kiriting (so'mda):</p>
+                            
+                            <div class="mt-4 relative">
+                                <input type="number" id="edit-trip-price-input" min="0" step="1000" class="block w-full px-4 py-3 bg-slate-950 border border-slate-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 rounded-2xl text-sm text-slate-200 placeholder-slate-600 outline-none transition-all duration-200">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-end gap-3 mt-6">
+                        <button onclick="closePriceModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/50 font-semibold text-xs rounded-xl transition duration-150">
+                            Bekor qilish
+                        </button>
+                        <button onclick="saveTripPrice()" class="px-4 py-2 bg-gradient-to-r from-brand-600 to-violet-500 hover:from-brand-500 hover:to-violet-400 text-white font-semibold text-xs rounded-xl transition duration-150 shadow-lg shadow-brand-500/20">
+                            Saqlash
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 1: OVERVIEW -->
+            <div id="tab-content-overview" class="tab-pane space-y-6">
+                <!-- Metrics Grid -->
+                <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                    <div class="relative bg-slate-900/50 border border-slate-800 rounded-2xl p-5 overflow-hidden shadow-sm hover:border-slate-700 transition duration-200">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium text-slate-400">Jami Foydalanuvchilar</span>
+                            <div class="h-9 w-9 bg-blue-500/10 rounded-xl flex items-center justify-center text-blue-400">
+                                <i class="fa-solid fa-users text-lg"></i>
+                            </div>
+                        </div>
+                        <p id="stat-total-users" class="mt-4 text-3xl font-bold tracking-tight text-white">0</p>
+                    </div>
+
+                    <div class="relative bg-slate-900/50 border border-slate-800 rounded-2xl p-5 overflow-hidden shadow-sm hover:border-slate-700 transition duration-200">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium text-slate-400">Jami Haydovchilar</span>
+                            <div class="h-9 w-9 bg-emerald-500/10 rounded-xl flex items-center justify-center text-emerald-400">
+                                <i class="fa-solid fa-taxi text-lg"></i>
+                            </div>
+                        </div>
+                        <p id="stat-total-drivers" class="mt-4 text-3xl font-bold tracking-tight text-white">0</p>
+                    </div>
+
+                    <div class="relative bg-slate-900/50 border border-slate-800 rounded-2xl p-5 overflow-hidden shadow-sm hover:border-slate-700 transition duration-200">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium text-slate-400">Faol E'lonlar</span>
+                            <div class="h-9 w-9 bg-violet-500/10 rounded-xl flex items-center justify-center text-violet-400">
+                                <i class="fa-solid fa-route text-lg"></i>
+                            </div>
+                        </div>
+                        <p id="stat-active-trips" class="mt-4 text-3xl font-bold tracking-tight text-white">0</p>
+                    </div>
+
+                    <div class="relative bg-slate-900/50 border border-slate-800 rounded-2xl p-5 overflow-hidden shadow-sm hover:border-slate-700 transition duration-200">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium text-slate-400">Buyurtmalar (Faol)</span>
+                            <div class="h-9 w-9 bg-amber-500/10 rounded-xl flex items-center justify-center text-amber-400">
+                                <i class="fa-solid fa-bookmark text-lg"></i>
+                            </div>
+                        </div>
+                        <p id="stat-total-bookings" class="mt-4 text-3xl font-bold tracking-tight text-white">0</p>
+                    </div>
+                </div>
+
+                <!-- Charts Section -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 shadow-sm">
+                        <h3 class="text-base font-bold text-white mb-4">Eng ko'p qatnaydigan yo'nalishlar</h3>
+                        <div class="h-64 flex items-center justify-center">
+                            <canvas id="routes-chart"></canvas>
+                        </div>
+                    </div>
+                    <div class="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 shadow-sm">
+                        <h3 class="text-base font-bold text-white mb-4">Eng faol haydovchilar</h3>
+                        <div class="overflow-x-auto">
+                            <table class="min-w-full divide-y divide-slate-850">
+                                <thead class="bg-slate-900/60">
+                                    <tr>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Ism</th>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Telefon</th>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Sayohatlar soni</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="top-drivers-list" class="divide-y divide-slate-900 text-sm text-slate-300">
+                                    <!-- Dynamic content -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 2: ACTIVE TRIPS -->
+            <div id="tab-content-trips" class="tab-pane hidden space-y-4">
+                <!-- Filters -->
+                <div class="flex flex-col sm:flex-row gap-3 bg-slate-900/30 p-4 rounded-xl border border-slate-900">
+                    <input type="text" id="trips-search" oninput="loadTrips()" placeholder="Haydovchi ismi yoki avtomobil..." class="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500 flex-1">
+                    <select id="trips-status" onchange="loadTrips()" class="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-slate-300 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                        <option value="">Barcha Statuslar</option>
+                        <option value="active" selected>Faol (Active)</option>
+                        <option value="departed">Ketgan (Departed)</option>
+                        <option value="completed">Tugallangan (Completed)</option>
+                        <option value="cancelled">Bekor qilingan</option>
+                    </select>
+                </div>
+                <!-- Table -->
+                <div class="bg-slate-900/20 border border-slate-900 rounded-2xl overflow-hidden shadow-sm">
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-slate-850">
+                            <thead class="bg-slate-900/50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">ID</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Haydovchi ID</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Yo'nalish (Route)</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Avtomobil</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Joylar</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Narx</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Ketish vaqti</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
+                                    <th class="px-6 py-3 text-right text-xs font-semibold text-slate-400 uppercase tracking-wider">Amal</th>
+                                </tr>
+                            </thead>
+                            <tbody id="trips-table-body" class="divide-y divide-slate-900 text-sm text-slate-300">
+                                <!-- Dynamic -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 3: ORDERS -->
+            <div id="tab-content-orders" class="tab-pane hidden space-y-4">
+                <!-- Filters -->
+                <div class="flex flex-col sm:flex-row gap-3 bg-slate-900/30 p-4 rounded-xl border border-slate-900">
+                    <input type="text" id="orders-search" oninput="loadOrders()" placeholder="Yo'lovchi ismi yoki telefoni..." class="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500 flex-1">
+                    <select id="orders-status" onchange="loadOrders()" class="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-slate-300 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                        <option value="">Barcha</option>
+                        <option value="pending" selected>Kutilmoqda</option>
+                        <option value="no_availability">Joy topilmadi</option>
+                        <option value="confirmed">Tasdiqlangan</option>
+                        <option value="cancelled">Bekor qilingan</option>
+                    </select>
+                </div>
+                <!-- Table -->
+                <div class="bg-slate-900/20 border border-slate-900 rounded-2xl overflow-hidden shadow-sm">
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-slate-850">
+                            <thead class="bg-slate-900/50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">ID</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Yo'lovchi</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Yo'nalish</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Mashina</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Joylar</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Telefon</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Haydovchi</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Lokatsiya</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
+                                    <th class="px-6 py-3 text-right text-xs font-semibold text-slate-400 uppercase tracking-wider">Amal</th>
+                                </tr>
+                            </thead>
+                            <tbody id="orders-table-body" class="divide-y divide-slate-900 text-sm text-slate-300">
+                                <!-- Dynamic -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 4: USERS -->
+            <div id="tab-content-users" class="tab-pane hidden space-y-4">
+                <!-- Filters -->
+                <div class="flex flex-col sm:flex-row gap-3 bg-slate-900/30 p-4 rounded-xl border border-slate-900">
+                    <input type="text" id="users-search" oninput="loadUsers()" placeholder="Foydalanuvchi ismi yoki telefoni..." class="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500 flex-1">
+                    <select id="users-role" onchange="loadUsers()" class="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-slate-300 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                        <option value="">Barcha Rollar</option>
+                        <option value="passenger">Yo'lovchi (Passenger)</option>
+                        <option value="driver">Haydovchi (Driver)</option>
+                    </select>
+                </div>
+                <!-- Table -->
+                <div class="bg-slate-900/20 border border-slate-900 rounded-2xl overflow-hidden shadow-sm">
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-slate-850">
+                            <thead class="bg-slate-900/50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Telegram ID</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">To'liq ism</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Telefon</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Rol</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Avto</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Joylashuv</th>
+                                    <th class="px-6 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
+                                    <th class="px-6 py-3 text-right text-xs font-semibold text-slate-400 uppercase tracking-wider">Amal</th>
+                                </tr>
+                            </thead>
+                            <tbody id="users-table-body" class="divide-y divide-slate-900 text-sm text-slate-300">
+                                <!-- Dynamic -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 5: SETTINGS -->
+            <div id="tab-content-settings" class="tab-pane hidden space-y-6">
+                <div class="w-full bg-slate-900/40 border border-slate-900 rounded-3xl p-6 sm:p-8 backdrop-blur-xl shadow-2xl relative overflow-hidden">
+                    <div class="absolute top-0 right-0 h-40 w-40 bg-brand-500/5 rounded-full blur-3xl pointer-events-none"></div>
+                    
+                    <div class="flex items-center gap-4 mb-8">
+                        <div class="h-12 w-12 bg-gradient-to-tr from-brand-600 to-violet-400 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-brand-500/20">
+                            <i class="fa-solid fa-sliders text-xl animate-pulse"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-lg font-bold text-white tracking-tight">Tizim & Bot Sozlamalari</h3>
+                            <p class="text-xs text-slate-400 mt-0.5">Telegram botdagi "Aloqa bo'limi" ma'lumotlarini o'zgartiring.</p>
+                        </div>
+                    </div>
+
+                    <form id="settings-form" onsubmit="saveSettings(event)" class="space-y-6">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div class="space-y-2">
+                                <label for="setting-title" class="block text-xs font-semibold uppercase tracking-wider text-slate-400">Bo'lim Sarlavhasi</label>
+                                <div class="relative">
+                                    <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                                        <i class="fa-solid fa-heading"></i>
+                                    </div>
+                                    <input type="text" id="setting-title" required class="block w-full pl-10 pr-4 py-3 bg-slate-950/60 border border-slate-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 rounded-2xl text-sm text-slate-200 placeholder-slate-600 transition-all duration-200 outline-none" placeholder="📞 Aloqa bo'limi">
+                                </div>
+                            </div>
+
+                            <div class="space-y-2">
+                                <label for="setting-phone" class="block text-xs font-semibold uppercase tracking-wider text-slate-400">Telefon Raqam</label>
+                                <div class="relative">
+                                    <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                                        <i class="fa-solid fa-phone"></i>
+                                    </div>
+                                    <input type="text" id="setting-phone" required class="block w-full pl-10 pr-4 py-3 bg-slate-950/60 border border-slate-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 rounded-2xl text-sm text-slate-200 placeholder-slate-600 transition-all duration-200 outline-none" placeholder="+998 99 123 45 67">
+                                </div>
+                            </div>
+
+                            <div class="space-y-2 md:col-span-2">
+                                <label for="setting-telegram" class="block text-xs font-semibold uppercase tracking-wider text-slate-400">Telegram Username</label>
+                                <div class="relative">
+                                    <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                                        <i class="fa-brands fa-telegram"></i>
+                                    </div>
+                                    <input type="text" id="setting-telegram" required class="block w-full pl-10 pr-4 py-3 bg-slate-950/60 border border-slate-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 rounded-2xl text-sm text-slate-200 placeholder-slate-600 transition-all duration-200 outline-none" placeholder="@xorazm_taxi_admin">
+                                </div>
+                            </div>
+
+                            <div class="space-y-2 md:col-span-2">
+                                <label for="setting-description" class="block text-xs font-semibold uppercase tracking-wider text-slate-400">Qo'shimcha Izoh (Matn)</label>
+                                <div class="relative">
+                                    <div class="absolute inset-y-0 left-0 pl-3 pt-3.5 flex items-start pointer-events-none text-slate-500">
+                                        <i class="fa-solid fa-align-left"></i>
+                                    </div>
+                                    <textarea id="setting-description" required rows="3" class="block w-full pl-10 pr-4 py-3 bg-slate-950/60 border border-slate-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 rounded-2xl text-sm text-slate-200 placeholder-slate-600 transition-all duration-200 outline-none resize-none" placeholder="Tizim faqat Xorazm tumanlari uchun ishlaydi."></textarea>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between pt-4 border-t border-slate-900">
+                            <span id="settings-status" class="text-xs text-slate-500 transition-all duration-200"></span>
+                            <button type="submit" class="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-brand-600 to-violet-500 hover:from-brand-500 hover:to-violet-400 text-white font-medium text-sm rounded-2xl transition duration-200 shadow-lg shadow-brand-500/10 hover:shadow-brand-500/20 focus:outline-none">
+                                <i class="fa-solid fa-floppy-disk"></i>
+                                Saqlash
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+
+<script>
+    // Tab switching logic
+    function switchTab(tabId) {
+        document.querySelectorAll('.tab-pane').forEach(el => el.classList.add('hidden'));
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.classList.remove('bg-brand-600/10', 'text-brand-500', 'border', 'border-brand-500/20');
+            btn.classList.add('text-slate-400');
+        });
+
+        const activePane = document.getElementById(`tab-content-${tabId}`);
+        if (activePane) activePane.classList.remove('hidden');
+
+        const activeBtn = document.getElementById(`tab-btn-${tabId}`);
+        if (activeBtn) {
+            activeBtn.classList.remove('text-slate-400');
+            activeBtn.classList.add('bg-brand-600/10', 'text-brand-500', 'border', 'border-brand-500/20');
+        }
+
+        // Update title
+        const titles = {
+            'overview': "Statistika & Monitoring",
+            'trips': "Haydovchilar E'lonlari (Trips)",
+            'orders': "Yo'lovchi Buyurtmalari (Orders)",
+            'users': "Foydalanuvchilar",
+            'settings': "Tizim & Bot Sozlamalari"
+        };
+        document.getElementById('page-title').innerText = titles[tabId] || "Dashboard";
+
+        if (tabId === 'settings') {
+            loadSettings();
+        }
+    }
+
+    let isLoggingOut = false;
+
+    // Auth Headers Helper
+    function getHeaders() {
+        return {
+            'Authorization': `Bearer ${localStorage.getItem("admin_token")}`,
+            'Content-Type': 'application/json'
+        };
+    }
+
+    function handleUnauthorized() {
+        if (isLoggingOut) return;
+        isLoggingOut = true;
+        localStorage.removeItem("admin_token");
+        window.location.replace("/login");
+    }
+
+    // Chart references
+    let routesChart = null;
+
+    // Load All Data
+    async function loadAllData() {
+        loadStats();
+        loadTrips();
+        loadOrders();
+        loadUsers();
+    }
+
+    // Load Stats & Charts
+    async function loadStats() {
+        try {
+            const res = await fetch("/api/stats", { headers: getHeaders() });
+            if (res.status === 401) { handleUnauthorized(); return; }
+            const data = await res.json();
+
+            // Populate KPIs
+            document.getElementById("stat-total-users").innerText = data.total_users;
+            document.getElementById("stat-total-drivers").innerText = data.total_drivers;
+            document.getElementById("stat-active-trips").innerText = data.total_active_trips;
+            document.getElementById("stat-total-bookings").innerText = data.total_bookings;
+
+            // Render Chart
+            const ctx = document.getElementById('routes-chart').getContext('2d');
+            const labels = data.most_active_routes.map(r => r.route);
+            const counts = data.most_active_routes.map(r => r.count);
+
+            if (routesChart) routesChart.destroy();
+            routesChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: "Safarlar soni",
+                        data: counts,
+                        backgroundColor: '#8b5cf6',
+                        borderColor: '#7c3aed',
+                        borderWidth: 1,
+                        borderRadius: 8
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: '#1e293b' },
+                            ticks: { color: '#94a3b8' }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { color: '#94a3b8' }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false }
+                    }
+                }
+            });
+
+            // Top drivers list
+            const topDriversBody = document.getElementById("top-drivers-list");
+            topDriversBody.innerHTML = "";
+            data.top_drivers.forEach(d => {
+                topDriversBody.innerHTML += `
+                    <tr class="hover:bg-slate-900/20 transition duration-150">
+                        <td class="px-4 py-3 font-medium text-white">${d.fullname}</td>
+                        <td class="px-4 py-3 text-slate-400">${d.phone || '-'}</td>
+                        <td class="px-4 py-3 text-slate-300 font-semibold">${d.trips_count} ta e'lon</td>
+                    </tr>
+                `;
+            });
+        } catch (e) {
+            console.error("Stats fetching error", e);
+        }
+    }
+
+    // Load Trips
+    async function loadTrips() {
+        try {
+            const status = document.getElementById("trips-status").value;
+            const search = document.getElementById("trips-search").value;
+            let url = `/api/trips?limit=100`;
+            if (status) url += `&status=${status}`;
+            if (search) url += `&search=${search}`;
+
+            const res = await fetch(url, { headers: getHeaders() });
+            const data = await res.json();
+
+            const body = document.getElementById("trips-table-body");
+            body.innerHTML = "";
+            
+            if (data.length === 0) {
+                body.innerHTML = `<tr><td colspan="8" class="text-center py-6 text-slate-500">Hech qanday e'lon topilmadi.</td></tr>`;
+                return;
+            }
+
+            data.forEach(t => {
+                const date = new Date(t.departure_time).toLocaleString("uz-UZ", {hour: '2-digit', minute:'2-digit', day:'numeric', month:'short'});
+                let actionBtn = "";
+                if (t.status === "active") {
+                    actionBtn = `<button onclick="cancelTrip(${t.id})" class="text-xs bg-red-950 text-red-400 border border-red-900/50 hover:bg-red-900 hover:text-white px-3 py-1.5 rounded-xl transition duration-150">Bekor qilish</button>`;
+                }
+                
+                const priceFormatted = (t.price || 25000).toLocaleString("uz-UZ") + " so'm";
+                
+                body.innerHTML += `
+                    <tr class="hover:bg-slate-900/30 transition duration-150">
+                        <td class="px-6 py-4 font-bold text-brand-500">#${t.id}</td>
+                        <td class="px-6 py-4 text-slate-300">${t.driver_id}</td>
+                        <td class="px-6 py-4 font-semibold text-white">${t.from_district} ➔ ${t.to_district}</td>
+                        <td class="px-6 py-4 text-slate-400">${t.car_type}</td>
+                        <td class="px-6 py-4 text-slate-300 font-semibold">${t.seats_available} / ${t.seats_total}</td>
+                        <td class="px-6 py-4 text-slate-300 font-semibold">
+                            <div class="flex items-center gap-2">
+                                <span>${priceFormatted}</span>
+                                <button onclick="openPriceModal(${t.id}, ${t.price || 25000})" class="p-1 text-slate-500 hover:text-brand-500 hover:bg-slate-800 rounded transition" title="Narxni o'zgartirish">
+                                    <i class="fa-solid fa-pen-to-square"></i>
+                                </button>
+                            </div>
+                        </td>
+                        <td class="px-6 py-4 text-slate-400">${date}</td>
+                        <td class="px-6 py-4">
+                            <span class="inline-flex px-2 py-1 text-xs font-semibold rounded-lg ${
+                                t.status === 'active' ? 'bg-violet-950 text-violet-400 border border-violet-900/50' : 
+                                t.status === 'departed' ? 'bg-emerald-950 text-emerald-400' : 'bg-slate-800 text-slate-500'
+                            }">${t.status}</span>
+                        </td>
+                        <td class="px-6 py-4 text-right">${actionBtn}</td>
+                    </tr>
+                `;
+            });
+        } catch (e) {
+            console.error("Trips error", e);
+        }
+    }
+
+    // Shared Modal Confirmation Logic
+    let confirmAction = null;
+
+    // Price Modal Logic
+    let currentEditTripId = null;
+
+    function openPriceModal(tripId, currentPrice) {
+        currentEditTripId = tripId;
+        document.getElementById("edit-trip-price-input").value = currentPrice;
+        
+        const modal = document.getElementById("price-modal");
+        const body = modal.querySelector(".relative");
+        modal.classList.remove("hidden");
+        
+        modal.offsetHeight; // force reflow
+        body.classList.remove("translate-y-4", "opacity-0");
+    }
+
+    function closePriceModal() {
+        const modal = document.getElementById("price-modal");
+        const body = modal.querySelector(".relative");
+        body.classList.add("translate-y-4", "opacity-0");
+        setTimeout(() => {
+            modal.classList.add("hidden");
+            currentEditTripId = null;
+        }, 300);
+    }
+
+    async function saveTripPrice() {
+        if (!currentEditTripId) return;
+        const newPrice = parseInt(document.getElementById("edit-trip-price-input").value, 10);
+        if (isNaN(newPrice) || newPrice < 0) {
+            showNotification("Noto'g'ri narx kiritildi!");
+            return;
+        }
+        
+        try {
+            const res = await fetch(`/api/trips/${currentEditTripId}/price`, {
+                method: "PUT",
+                headers: getHeaders(),
+                body: JSON.stringify({ price: newPrice })
+            });
+            
+            if (res.status === 401) { handleUnauthorized(); return; }
+            if (res.ok) {
+                const resData = await res.json();
+                loadAllData();
+                showNotification(`Safar #${currentEditTripId} narxi muvaffaqiyatli ${resData.price.toLocaleString("uz-UZ")} so'mga o'zgartirildi!`);
+            } else {
+                showNotification("Narxni o'zgartirishda xatolik yuz berdi.");
+            }
+        } catch (e) {
+            console.error(e);
+            showNotification("Ulanishda xatolik yuz berdi.");
+        }
+        closePriceModal();
+    }
+
+    function openConfirmModal(title, text, action) {
+        document.getElementById("confirm-modal-title").innerText = title;
+        document.getElementById("confirm-modal-text").innerText = text;
+        confirmAction = action;
+
+        const modal = document.getElementById("confirm-modal");
+        const body = modal.querySelector(".relative");
+        modal.classList.remove("hidden");
+        
+        // Force reflow
+        modal.offsetHeight;
+        
+        body.classList.remove("translate-y-4", "opacity-0");
+    }
+
+    function closeConfirmModal() {
+        const modal = document.getElementById("confirm-modal");
+        const body = modal.querySelector(".relative");
+        body.classList.add("translate-y-4", "opacity-0");
+        setTimeout(() => {
+            modal.classList.add("hidden");
+            confirmAction = null;
+        }, 300);
+    }
+
+    async function executeConfirmAction() {
+        if (typeof confirmAction === "function") {
+            await confirmAction();
+        }
+        closeConfirmModal();
+    }
+
+    // Cancel Trip using Custom Modal
+    function cancelTrip(id) {
+        openConfirmModal(
+            "E'lonni bekor qilish",
+            "Haqiqatan ham ushbu e'lonni bekor qilmoqchimisiz?",
+            async () => {
+                try {
+                    const res = await fetch(`/api/trips/${id}/cancel`, { method: "POST", headers: getHeaders() });
+                    if (res.ok) {
+                        loadAllData();
+                        showNotification(`E'lon #${id} muvaffaqiyatli bekor qilindi.`);
+                    } else {
+                        showNotification("E'lonni bekor qilishda xatolik yuz berdi.");
+                    }
+                } catch (e) {
+                    console.error(e);
+                    showNotification("Ulanish xatoligi yuz berdi.");
+                }
+            }
+        );
+    }
+
+    // Load Orders
+    async function loadOrders() {
+        try {
+            const status = document.getElementById("orders-status").value;
+            const search = document.getElementById("orders-search").value;
+            let url = `/api/orders?limit=100`;
+            if (status) url += `&status=${status}`;
+            if (search) url += `&search=${search}`;
+
+            const res = await fetch(url, { headers: getHeaders() });
+            const data = await res.json();
+
+            const body = document.getElementById("orders-table-body");
+            body.innerHTML = "";
+
+            if (data.length === 0) {
+                body.innerHTML = `<tr><td colspan="10" class="text-center py-6 text-slate-500">Hech qanday buyurtma topilmadi.</td></tr>`;
+                return;
+            }
+
+            data.forEach(o => {
+                let actionBtn = "";
+                if (o.record_type === "order" && o.status === "pending") {
+                    actionBtn = `<button onclick="cancelOrder(${o.id})" class="text-xs bg-red-950 text-red-400 border border-red-900/50 hover:bg-red-900 hover:text-white px-3 py-1.5 rounded-xl transition duration-150">Bekor qilish</button>`;
+                }
+
+                let loc = "-";
+                if (o.latitude && o.longitude) {
+                    loc = `<a href="https://www.google.com/maps?q=${o.latitude},${o.longitude}" target="_blank" class="inline-flex items-center gap-1 text-xs text-brand-500 hover:underline"><i class="fa-solid fa-location-dot"></i> Xarita</a>`;
+                }
+
+                const route = (o.from_district && o.to_district)
+                    ? `${o.from_district} ➔ ${o.to_district}`
+                    : `#${o.trip_id}`;
+
+                body.innerHTML += `
+                    <tr class="hover:bg-slate-900/30 transition duration-150">
+                        <td class="px-6 py-4 font-bold text-slate-400">#${o.id}</td>
+                        <td class="px-6 py-4 font-semibold text-white">${o.passenger_name || o.passenger_id}</td>
+                        <td class="px-6 py-4 text-slate-300">${route}</td>
+                        <td class="px-6 py-4 text-slate-400">${o.car_type || '-'}</td>
+                        <td class="px-6 py-4 font-bold text-white">${o.seats_count} ta</td>
+                        <td class="px-6 py-4 text-slate-400">${o.passenger_phone}</td>
+                        <td class="px-6 py-4 text-slate-400">${o.driver_name || '-'}</td>
+                        <td class="px-6 py-4">${loc}</td>
+                        <td class="px-6 py-4">
+                            <span class="inline-flex px-2 py-1 text-xs font-semibold rounded-lg ${
+                                o.status === 'pending' ? 'bg-amber-950 text-amber-400 border border-amber-900/50' :
+                                o.status === 'no_availability' ? 'bg-red-950 text-red-400 border border-red-900/50' :
+                                o.status === 'confirmed' ? 'bg-emerald-950 text-emerald-400' : 'bg-slate-800 text-slate-500'
+                            }">${o.status === 'no_availability' ? 'joy yo\'q' : o.status}</span>
+                        </td>
+                        <td class="px-6 py-4 text-right">${actionBtn}</td>
+                    </tr>
+                `;
+            });
+        } catch (e) {
+            console.error("Orders error", e);
+        }
+    }
+
+    // Cancel Order using Custom Modal
+    function cancelOrder(id) {
+        openConfirmModal(
+            "Buyurtmani bekor qilish",
+            "Haqiqatan ham ushbu buyurtmani bekor qilmoqchimisiz?",
+            async () => {
+                try {
+                    const res = await fetch(`/api/orders/${id}/cancel`, { method: "POST", headers: getHeaders() });
+                    if (res.ok) {
+                        loadAllData();
+                        showNotification(`Buyurtma #${id} muvaffaqiyatli bekor qilindi.`);
+                    } else {
+                        showNotification("Buyurtmani bekor qilishda xatolik yuz berdi.");
+                    }
+                } catch (e) {
+                    console.error(e);
+                    showNotification("Ulanish xatoligi yuz berdi.");
+                }
+            }
+        );
+    }
+
+    // Load Users
+    async function loadUsers() {
+        try {
+            const role = document.getElementById("users-role").value;
+            const search = document.getElementById("users-search").value;
+            let url = `/api/users?limit=100`;
+            if (role) url += `&role=${role}`;
+            if (search) url += `&search=${search}`;
+
+            const res = await fetch(url, { headers: getHeaders() });
+            const data = await res.json();
+
+            const body = document.getElementById("users-table-body");
+            body.innerHTML = "";
+
+            data.forEach(u => {
+                let actionBtn = "";
+                if (u.status === "active") {
+                    actionBtn = `<button onclick="updateUserStatus(${u.telegram_id}, 'banned')" class="text-xs bg-red-950 text-red-400 border border-red-900/50 hover:bg-red-500 hover:text-white px-3 py-1.5 rounded-xl transition duration-150">Bloklash</button>`;
+                } else {
+                    actionBtn = `<button onclick="updateUserStatus(${u.telegram_id}, 'active')" class="text-xs bg-emerald-950 text-emerald-400 border border-emerald-900/50 hover:bg-emerald-500 hover:text-white px-3 py-1.5 rounded-xl transition duration-150">Aktivlashtirish</button>`;
+                }
+
+                let userLoc = '-';
+                if (u.latitude && u.longitude) {
+                    userLoc = `<a href="https://www.google.com/maps?q=${u.latitude},${u.longitude}" target="_blank" class="text-xs text-brand-500 hover:underline"><i class="fa-solid fa-location-dot"></i> Xarita</a>`;
+                }
+
+                body.innerHTML += `
+                    <tr class="hover:bg-slate-900/30 transition duration-150">
+                        <td class="px-6 py-4 font-bold text-slate-400">${u.telegram_id}</td>
+                        <td class="px-6 py-4 font-semibold text-white">${u.fullname}</td>
+                        <td class="px-6 py-4 text-slate-400">${u.phone || '-'}</td>
+                        <td class="px-6 py-4">
+                            <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-lg ${
+                                u.role === 'driver' ? 'bg-emerald-950 text-emerald-400' : 'bg-blue-950 text-blue-400'
+                            }">${u.role}</span>
+                        </td>
+                        <td class="px-6 py-4 text-slate-400">${u.car_type || '-'}</td>
+                        <td class="px-6 py-4">${userLoc}</td>
+                        <td class="px-6 py-4">
+                            <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-lg ${
+                                u.status === 'active' ? 'bg-emerald-950 text-emerald-400' : 'bg-red-950 text-red-400'
+                            }">${u.status}</span>
+                        </td>
+                        <td class="px-6 py-4 text-right">${actionBtn}</td>
+                    </tr>
+                `;
+            });
+        } catch (e) {
+            console.error("Users error", e);
+        }
+    }
+
+    // Update User Status
+    async function updateUserStatus(telegramId, status) {
+        try {
+            const res = await fetch(`/api/users/${telegramId}/status?status=${status}`, { method: "POST", headers: getHeaders() });
+            if (res.ok) {
+                loadAllData();
+            }
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    // WebSockets Real-time connection
+    function connectWS() {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${protocol}//${window.location.host}/ws`;
+        const ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+            document.getElementById("ws-badge").innerHTML = `
+                <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                Realtime Ulandi
+            `;
+            document.getElementById("ws-badge").className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-900/50";
+        };
+
+        ws.onmessage = (event) => {
+            const payload = JSON.parse(event.data);
+            let detail = payload.message || "Tizimda yangi faollik!";
+            if (payload.order) {
+                const o = payload.order;
+                detail = `${o.passenger_name || 'Yo\'lovchi'}: ${o.from_district} ➔ ${o.to_district}, ${o.seats_count} joy, ${o.passenger_phone}`;
+            } else if (payload.event === 'search_no_availability' && payload.passenger_name) {
+                detail = `${payload.passenger_name}: ${payload.from_district} ➔ ${payload.to_district}, ${payload.car_type}, ${payload.seats_count} kishi — joy topilmadi`;
+            } else if (payload.passenger_name) {
+                detail = `${payload.passenger_name}: ${payload.from_district} ➔ ${payload.to_district} — joylashuv yuborildi`;
+            }
+            showNotification(detail);
+            loadAllData();
+        };
+
+        ws.onclose = () => {
+            document.getElementById("ws-badge").innerHTML = `
+                <span class="h-1.5 w-1.5 rounded-full bg-red-400"></span>
+                Ulanish Uzildi
+            `;
+            document.getElementById("ws-badge").className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-950 text-red-400 border border-red-900/50";
+            // Reconnect after 3 seconds
+            setTimeout(connectWS, 3000);
+        };
+    }
+
+    // Show dynamic notification
+    function showNotification(text) {
+        const notif = document.getElementById("live-notification");
+        document.getElementById("notification-text").innerText = text;
+        notif.classList.remove("hidden");
+        // Force reflow
+        notif.offsetHeight;
+        notif.classList.remove("translate-y-2", "opacity-0");
+        
+        // Auto close after 5 seconds
+        setTimeout(closeNotification, 5000);
+    }
+
+    function closeNotification() {
+        const notif = document.getElementById("live-notification");
+        notif.classList.add("translate-y-2", "opacity-0");
+        setTimeout(() => notif.classList.add("hidden"), 300);
+    }
+
+    // Logout
+    function logout() {
+        handleUnauthorized();
+    }
+
+    // Load Settings
+    async function loadSettings() {
+        try {
+            const statusLabel = document.getElementById("settings-status");
+            statusLabel.innerText = "Yuklanmoqda...";
+            statusLabel.className = "text-xs text-slate-400";
+
+            const res = await fetch("/api/settings", { headers: getHeaders() });
+            if (res.status === 401) { handleUnauthorized(); return; }
+            const data = await res.json();
+
+            document.getElementById("setting-title").value = data.contact_title;
+            document.getElementById("setting-phone").value = data.contact_phone;
+            document.getElementById("setting-telegram").value = data.contact_telegram;
+            document.getElementById("setting-description").value = data.contact_description;
+
+            statusLabel.innerText = "Oxirgi marta yuklandi: " + new Date().toLocaleTimeString("uz-UZ");
+            statusLabel.className = "text-xs text-emerald-400";
+        } catch (e) {
+            console.error("Settings load error", e);
+            document.getElementById("settings-status").innerText = "Yuklashda xatolik yuz berdi.";
+            document.getElementById("settings-status").className = "text-xs text-red-400";
+        }
+    }
+
+    // Save Settings
+    async function saveSettings(event) {
+        event.preventDefault();
+        try {
+            const statusLabel = document.getElementById("settings-status");
+            statusLabel.innerText = "Saqlanmoqda...";
+            statusLabel.className = "text-xs text-amber-400";
+
+            const payload = {
+                contact_title: document.getElementById("setting-title").value,
+                contact_phone: document.getElementById("setting-phone").value,
+                contact_telegram: document.getElementById("setting-telegram").value,
+                contact_description: document.getElementById("setting-description").value
+            };
+
+            const res = await fetch("/api/settings", {
+                method: "PUT",
+                headers: getHeaders(),
+                body: JSON.stringify(payload)
+            });
+
+            if (res.status === 401) { handleUnauthorized(); return; }
+            if (res.ok) {
+                statusLabel.innerText = "Muvaffaqiyatli saqlandi!";
+                statusLabel.className = "text-xs text-emerald-400 font-semibold";
+                showNotification("Sozlamalar muvaffaqiyatli yangilandi!");
+            } else {
+                const err = await res.json();
+                statusLabel.innerText = "Xatolik: " + (err.detail || "Saqlab bo'lmadi");
+                statusLabel.className = "text-xs text-red-400";
+            }
+        } catch (e) {
+            console.error("Settings save error", e);
+            document.getElementById("settings-status").innerText = "Saqlashda xatolik yuz berdi.";
+            document.getElementById("settings-status").className = "text-xs text-red-400";
+        }
+    }
+
+    // Init onload
+    window.onload = () => {
+        loadAllData();
+        connectWS();
+    };
+</script>
+{% endblock %}
